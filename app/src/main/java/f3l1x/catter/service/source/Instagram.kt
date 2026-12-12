@@ -4,6 +4,7 @@ import android.net.Uri
 import f3l1x.catter.service.model.MediaItem
 import f3l1x.catter.service.model.MediaKind
 import f3l1x.catter.service.model.MediaPost
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -12,8 +13,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 object Instagram {
 
@@ -117,24 +116,8 @@ object Instagram {
     }
 
     private fun fetch(url: String): Response {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept-Encoding", "identity")
-            headers.forEach { (name, value) -> setRequestProperty(name, value) }
-        }
-
-        try {
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return Response(body, connection.url?.toString().orEmpty())
-        } finally {
-            connection.disconnect()
-        }
+        val response = Http.exchange(url, headers = headers)
+        return Response(response.body, response.url)
     }
 
     private fun findPost(html: String, shortcode: String): JSONObject? {

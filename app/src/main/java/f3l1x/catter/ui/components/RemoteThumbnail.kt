@@ -1,6 +1,7 @@
 package f3l1x.catter.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,18 +18,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.Collections
+
+private const val MAX_EDGE_PX = 720
+private const val CACHE_BYTES = 12 * 1024 * 1024
+
+private val cache = object : LruCache<String, ImageBitmap>(CACHE_BYTES) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
+private val missing: MutableSet<String> = Collections.synchronizedSet(mutableSetOf<String>())
 
 @Composable
 fun RemoteThumbnail(url: String, modifier: Modifier = Modifier) {
-    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(url) { mutableStateOf(cache.get(url)) }
 
     LaunchedEffect(url) {
-        bitmap = withContext(Dispatchers.IO) { load(url) }
+        if (bitmap != null || url in missing) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) { load(url) }
+        if (loaded == null) missing.add(url) else cache.put(url, loaded)
+        bitmap = loaded
     }
 
     Box(
@@ -60,13 +73,25 @@ private fun candidates(url: String): List<String> =
     }
 
 private fun decode(url: String): ImageBitmap? = runCatching {
-    val connection = URL(url).openConnection() as HttpURLConnection
+    val connection = Http.connection(url, mapOf("Accept-Encoding" to "identity"), readTimeoutMs = 10_000)
     try {
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 10_000
         if (connection.responseCode !in 200..299) return@runCatching null
-        connection.inputStream.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+        val bytes = connection.inputStream.use { it.readBytes() }
+        if (bytes.isEmpty()) return@runCatching null
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight) }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
     } finally {
         connection.disconnect()
     }
 }.getOrNull()
+
+private fun sampleSize(width: Int, height: Int): Int {
+    var size = 1
+    if (width <= 0 || height <= 0) return size
+    while (width / (size * 2) >= MAX_EDGE_PX && height / (size * 2) >= MAX_EDGE_PX) size *= 2
+    return size
+}

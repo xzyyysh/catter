@@ -4,6 +4,7 @@ import android.net.Uri
 import f3l1x.catter.service.model.MediaItem
 import f3l1x.catter.service.model.MediaKind
 import f3l1x.catter.service.model.MediaPost
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -11,8 +12,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 object Pinterest {
 
@@ -22,6 +21,12 @@ object Pinterest {
     private const val ATTEMPTS = 2
     private const val RETRY_DELAY_MS = 700L
     private const val MARKER = "{\"data\":{\"v3GetPinQueryv2\""
+
+    private val pageHeaders = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+    )
 
     private val pinPattern = Regex("/pin/(\\d+)")
     private val hlsPattern = Regex("\\.m3u8$", RegexOption.IGNORE_CASE)
@@ -60,45 +65,10 @@ object Pinterest {
     private fun canonical(url: String): String {
         if (pinPattern.containsMatchIn(url)) return url
 
-        val connection = open(url)
-        return try {
-            connection.responseCode
-            connection.url?.toString() ?: url
-        } catch (failure: Throwable) {
-            Logger.w("pinterest redirect failed", failure)
-            url
-        } finally {
-            connection.disconnect()
-        }
+        return Http.finalUrl(url, pageHeaders) ?: url
     }
 
-    private fun fetch(url: String): String {
-        val connection = open(url)
-        try {
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return body
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun open(url: String): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept-Encoding", "identity")
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty(
-                "Accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            )
-            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-        }
+    private fun fetch(url: String): String = Http.get(url, headers = pageHeaders)
 
     private fun build(url: String, html: String): MediaPost {
         val pinId = pinPattern.find(url)?.groupValues?.get(1)

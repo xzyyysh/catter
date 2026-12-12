@@ -4,15 +4,13 @@ import android.net.Uri
 import f3l1x.catter.service.model.MediaItem
 import f3l1x.catter.service.model.MediaKind
 import f3l1x.catter.service.model.MediaPost
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.zip.GZIPInputStream
 
 object Reddit {
 
@@ -21,6 +19,14 @@ object Reddit {
     private const val ARCHIVE = "https://arctic-shift.photon-reddit.com/api/posts/ids?ids="
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+
+    private val pageHeaders = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+    )
+
+    private val jsonHeaders = pageHeaders + ("Accept" to "application/json")
 
     private val postPath = Regex("/comments/([a-z0-9]+)", RegexOption.IGNORE_CASE)
     private val galleryPath = Regex("/gallery/([a-z0-9]+)", RegexOption.IGNORE_CASE)
@@ -110,30 +116,12 @@ object Reddit {
         return postKey(uriOf(finalUrl)?.path.orEmpty())
     }
 
-    private fun canonicalUrl(target: String): String? {
-        val connection = open(absolute(target))
-        return try {
-            connection.responseCode
-            connection.url?.toString()
-        } catch (failure: Throwable) {
-            Logger.w("reddit redirect failed", failure)
-            null
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun canonicalUrl(target: String): String? = Http.finalUrl(absolute(target), pageHeaders)
 
     private fun fetchArchive(id: String): JSONObject {
-        val connection = open(ARCHIVE + id, "application/json")
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-
-            val data = JSONObject(readBody(connection)).optJSONArray("data")
-            return data?.optJSONObject(0) ?: throw IOException("Post is not available")
-        } finally {
-            connection.disconnect()
-        }
+        val body = Http.get(ARCHIVE + id, headers = jsonHeaders)
+        val data = JSONObject(body).optJSONArray("data")
+        return data?.optJSONObject(0) ?: throw IOException("Post is not available")
     }
 
     private suspend fun archivePost(id: String, post: JSONObject): MediaPost {
@@ -508,51 +496,11 @@ object Reddit {
     }
 
     private fun fetchPage(url: String): Page {
-        val connection = open(url)
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return Page(connection.url?.toString() ?: url, readBody(connection))
-        } finally {
-            connection.disconnect()
-        }
+        val response = Http.exchange(url, headers = pageHeaders)
+        return Page(response.url.ifBlank { url }, response.body)
     }
 
-    private fun fetchText(url: String): String {
-        val connection = open(url)
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return readBody(connection)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun readBody(connection: HttpURLConnection): String {
-        val raw = connection.inputStream
-        val stream = if (connection.contentEncoding?.contains("gzip", true) == true) {
-            GZIPInputStream(raw)
-        } else {
-            raw
-        }
-        return stream.bufferedReader().use { it.readText() }
-    }
-
-    private fun open(
-        url: String,
-        accept: String = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    ): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept-Encoding", "gzip")
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", accept)
-            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-        }
+    private fun fetchText(url: String): String = Http.get(url, headers = pageHeaders)
 
     private fun uriOf(link: String): Uri? {
         val raw = link.trim()

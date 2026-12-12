@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import f3l1x.catter.service.model.MediaKind
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,7 +20,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 
 data class SavedFile(
     val uri: String,
@@ -429,11 +429,5 @@ object Downloader {
     }
 
     private fun openStream(url: String, headers: Map<String, String>): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            headers.forEach { (name, value) -> setRequestProperty(name, value) }
-        }
+        Http.connection(url, headers + ("Accept-Encoding" to "identity"))
 }

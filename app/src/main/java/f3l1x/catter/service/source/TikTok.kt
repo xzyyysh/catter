@@ -4,6 +4,7 @@ import android.net.Uri
 import f3l1x.catter.service.model.MediaItem
 import f3l1x.catter.service.model.MediaKind
 import f3l1x.catter.service.model.MediaPost
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -11,8 +12,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object TikTok {
@@ -23,6 +22,11 @@ object TikTok {
 
     private const val ATTEMPTS = 2
     private const val RETRY_DELAY_MS = 1100L
+
+    private val jsonHeaders = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Accept" to "application/json",
+    )
 
     private val postPattern = Regex("/(video|photo)/\\d+")
 
@@ -57,50 +61,20 @@ object TikTok {
     private fun canonical(url: String): String {
         if (postPattern.containsMatchIn(url)) return url
 
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 15_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
-
-        return try {
-            connection.responseCode
-            connection.url?.toString()?.substringBefore('?') ?: url
-        } catch (failure: Throwable) {
-            Logger.w("tiktok redirect failed", failure)
-            url
-        } finally {
-            connection.disconnect()
-        }
+        val resolved = Http.finalUrl(url, mapOf("User-Agent" to USER_AGENT), readTimeoutMs = 15_000)
+        return resolved?.substringBefore('?') ?: url
     }
 
     private fun fetch(url: String): JSONObject {
         val endpoint = ENDPOINT + URLEncoder.encode(url, "UTF-8")
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
+        val body = Http.get(endpoint, headers = jsonHeaders)
+        val json = JSONObject(body)
+
+        if (json.optInt("code") != 0) {
+            throw IOException(json.optString("msg").ifBlank { "TikTok request failed" })
         }
 
-        try {
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw IOException("HTTP $code")
-
-            val json = JSONObject(body)
-            if (json.optInt("code") != 0) {
-                throw IOException(json.optString("msg").ifBlank { "TikTok request failed" })
-            }
-
-            return json.optJSONObject("data") ?: throw IOException("Empty response")
-        } finally {
-            connection.disconnect()
-        }
+        return json.optJSONObject("data") ?: throw IOException("Empty response")
     }
 
     private fun build(data: JSONObject): MediaPost {

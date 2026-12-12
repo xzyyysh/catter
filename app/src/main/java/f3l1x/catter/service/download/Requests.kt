@@ -8,11 +8,10 @@ import f3l1x.catter.service.model.MediaPost
 import f3l1x.catter.service.source.Quality
 import f3l1x.catter.service.source.VideoDetails
 import f3l1x.catter.service.source.YouTube
+import f3l1x.catter.util.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 object Requests {
 
@@ -103,23 +102,9 @@ object Requests {
         } else {
             listOf(url)
         }
-        candidates.firstOrNull { reachable(it) }
+        candidates.firstOrNull { Http.reachable(it) }
             ?: throw IOException("Thumbnail is not available")
     }
-
-    private fun reachable(url: String): Boolean = runCatching {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 10_000
-            instanceFollowRedirects = true
-        }
-        try {
-            connection.responseCode in 200..299
-        } finally {
-            connection.disconnect()
-        }
-    }.getOrDefault(false)
 
     private fun mimeTypeOf(extension: String): String = when (extension) {
         "jpg", "jpeg" -> "image/jpeg"

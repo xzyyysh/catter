@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import f3l1x.catter.BuildConfig
 import f3l1x.catter.R
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,8 +25,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 data class UpdateInfo(
     val version: String,
@@ -207,14 +206,11 @@ object UpdateChecker {
         val target = File(folder, "catter-${info.version}.apk")
         if (target.exists()) target.delete()
 
-        val connection = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Catter/${BuildConfig.VERSION_NAME}")
-            setRequestProperty("Accept", "application/octet-stream")
-        }
+        val connection = Http.connection(
+            url = info.apkUrl,
+            headers = apkHeaders,
+            readTimeoutMs = Http.READ_TIMEOUT_MS,
+        )
 
         try {
             val code = connection.responseCode
@@ -288,27 +284,24 @@ object UpdateChecker {
             .onFailure { Logger.w("install settings unavailable", it) }
     }
 
-    private fun request(url: String): String? {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Catter/${BuildConfig.VERSION_NAME}")
-            setRequestProperty("Accept", "application/vnd.github+json, text/plain")
-        }
-
-        try {
-            val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) return null
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return body
-        } finally {
-            connection.disconnect()
-        }
+    private fun request(url: String): String? = runCatching {
+        Http.get(url, headers = apiHeaders, readTimeoutMs = 20_000)
+    }.getOrElse { failure ->
+        if (failure.message?.startsWith("HTTP 404") == true) null else throw failure
     }
+
+    private val apiHeaders: Map<String, String>
+        get() = mapOf(
+            "User-Agent" to "Catter/${BuildConfig.VERSION_NAME}",
+            "Accept" to "application/vnd.github+json, text/plain",
+        )
+
+    private val apkHeaders: Map<String, String>
+        get() = mapOf(
+            "User-Agent" to "Catter/${BuildConfig.VERSION_NAME}",
+            "Accept" to "application/octet-stream",
+            "Accept-Encoding" to "identity",
+        )
 
     private fun folder(context: Context): File = File(context.cacheDir, FOLDER)
 

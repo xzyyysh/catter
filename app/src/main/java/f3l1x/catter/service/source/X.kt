@@ -4,6 +4,7 @@ import android.net.Uri
 import f3l1x.catter.service.model.MediaItem
 import f3l1x.catter.service.model.MediaKind
 import f3l1x.catter.service.model.MediaPost
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -12,8 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 object X {
 
@@ -23,6 +22,12 @@ object X {
 
     private const val POLL_INTERVAL_MS = 2_000L
     private const val POLL_LIMIT = 20
+
+    private val jsonHeaders = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Content-Type" to "application/json",
+        "Accept" to "application/json",
+    )
 
     private val statusPath = Regex("/status/(\\d+)", RegexOption.IGNORE_CASE)
     private val idPattern = Regex("^\\d{5,25}$")
@@ -105,44 +110,10 @@ object X {
         return "https://$host/$filename"
     }
 
-    private fun postJson(endpoint: String, body: JSONObject): JSONObject {
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            doOutput = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Content-Type", "application/json")
-        }
+    private fun postJson(endpoint: String, body: JSONObject): JSONObject =
+        JSONObject(Http.post(endpoint, body.toString(), jsonHeaders))
 
-        try {
-            connection.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun getJson(endpoint: String): JSONObject {
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-        }
-
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun getJson(endpoint: String): JSONObject = JSONObject(Http.get(endpoint, jsonHeaders))
 
     private fun uriOf(link: String): Uri? {
         val raw = link.trim()

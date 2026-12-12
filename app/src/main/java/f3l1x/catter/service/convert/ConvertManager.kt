@@ -75,7 +75,7 @@ object ConvertManager {
             .onFailure { Logger.w("convert service start failed", it) }
 
         queue.addLast(Request(id, job))
-        if (worker?.isActive != true) worker = scope.launch { drain(appContext) }
+        ensureWorker(appContext)
         return id
     }
 
@@ -95,6 +95,11 @@ object ConvertManager {
         start(context, failure.job)
     }
 
+    private fun ensureWorker(context: Context) {
+        if (worker?.isActive == true) return
+        worker = scope.launch { drain(context) }
+    }
+
     private suspend fun drain(context: Context) {
         while (true) {
             val request = queue.removeFirstOrNull() ?: break
@@ -106,7 +111,13 @@ object ConvertManager {
             active = null
             running = null
         }
-        ConvertService.stop(context)
+
+        worker = null
+        if (queue.isEmpty()) {
+            ConvertService.stop(context)
+        } else {
+            ensureWorker(context)
+        }
     }
 
     private suspend fun run(context: Context, queued: Request) {

@@ -66,7 +66,7 @@ object DownloadManager {
             .onFailure { Logger.w("foreground service start failed", it) }
 
         queue.addLast(Request(id, request, destination))
-        if (worker?.isActive != true) worker = scope.launch { drain(appContext) }
+        ensureWorker(appContext)
 
         return id
     }
@@ -87,6 +87,11 @@ object DownloadManager {
         _tasks.update { tasks -> tasks.filterNot { it.id == id } }
     }
 
+    private fun ensureWorker(context: Context) {
+        if (worker?.isActive == true) return
+        worker = scope.launch { drain(context) }
+    }
+
     private suspend fun drain(context: Context) {
         while (true) {
             val request = queue.removeFirstOrNull() ?: break
@@ -96,7 +101,12 @@ object DownloadManager {
             active = null
         }
 
-        DownloadService.stop(context)
+        worker = null
+        if (queue.isEmpty()) {
+            DownloadService.stop(context)
+        } else {
+            ensureWorker(context)
+        }
     }
 
     private suspend fun run(context: Context, queued: Request) {

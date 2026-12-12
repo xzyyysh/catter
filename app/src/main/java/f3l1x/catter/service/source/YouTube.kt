@@ -1,15 +1,13 @@
 package f3l1x.catter.service.source
 
 import android.net.Uri
-import android.os.SystemClock
 import f3l1x.catter.service.download.DownloadTicket
+import f3l1x.catter.util.Http
 import f3l1x.catter.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
@@ -80,13 +78,12 @@ object YouTube {
     private val keyCache = ConcurrentHashMap<String, Cached<String>>()
     private val ticketCache = ConcurrentHashMap<String, Cached<DownloadTicket>>()
 
-    internal val apiHeaders: Map<String, String>
-        get() = mapOf(
-            "Origin" to ORIGIN,
-            "Referer" to "$ORIGIN/",
-            "User-Agent" to USER_AGENT,
-            "Accept" to "*/*",
-        )
+    internal val apiHeaders: Map<String, String> = mapOf(
+        "Origin" to ORIGIN,
+        "Referer" to "$ORIGIN/",
+        "User-Agent" to USER_AGENT,
+        "Accept" to "*/*",
+    )
 
     fun videoId(link: String): String? {
         val raw = link.trim()
@@ -120,7 +117,7 @@ object YouTube {
         Logger.d("details request: $id")
         try {
             val watchUrl = URLEncoder.encode("https://www.youtube.com/watch?v=$id", "UTF-8")
-            val body = httpGet("$OEMBED_ENDPOINT?url=$watchUrl&format=json", apiHeaders)
+            val body = Http.get("$OEMBED_ENDPOINT?url=$watchUrl&format=json", apiHeaders)
             val json = JSONObject(body)
 
             val result = VideoDetails(
@@ -176,7 +173,7 @@ object YouTube {
             return cached.value
         }
 
-        val body = httpGet("$KEY_ENDPOINT?id=$id", apiHeaders)
+        val body = Http.get("$KEY_ENDPOINT?id=$id", apiHeaders)
         val key = JSONObject(body).optString("key")
         if (key.isBlank()) throw IOException("Converter key unavailable")
 
@@ -194,7 +191,7 @@ object YouTube {
             "vCodec" to "h264",
         ).joinToString("&") { (name, value) -> "$name=${URLEncoder.encode(value, "UTF-8")}" }
 
-        val body = httpPost(CONVERT_ENDPOINT, form, apiHeaders + ("key" to key))
+        val body = Http.post(CONVERT_ENDPOINT, form, apiHeaders + ("key" to key))
         val json = JSONObject(body)
         if (json.optBoolean("error")) {
             throw IOException(json.optString("errorMsg").ifBlank { "Conversion failed" })
@@ -212,56 +209,6 @@ object YouTube {
             exp - TICKET_SAFETY_MS
         } else {
             System.currentTimeMillis() + TICKET_FALLBACK_TTL_MS
-        }
-    }
-
-    internal fun httpGet(url: String, headers: Map<String, String>): String =
-        request(url, "GET", null, headers)
-
-    internal fun httpPost(url: String, body: String, headers: Map<String, String>): String =
-        request(url, "POST", body, headers)
-
-    private fun request(url: String, method: String, body: String?, headers: Map<String, String>): String {
-        val shortUrl = url.substringBefore('?')
-        val startedAt = SystemClock.elapsedRealtime()
-
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept-Encoding", "identity")
-            headers.forEach { (name, value) -> setRequestProperty(name, value) }
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            }
-        }
-
-        try {
-            connection.connect()
-            val connectedAt = SystemClock.elapsedRealtime()
-
-            if (body != null) {
-                connection.outputStream.use { it.write(body.toByteArray()) }
-            }
-
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val finishedAt = SystemClock.elapsedRealtime()
-
-            Logger.d(
-                "$method $shortUrl -> $code " +
-                    "connect=${connectedAt - startedAt}ms read=${finishedAt - connectedAt}ms",
-            )
-            if (code !in 200..299) throw IOException("HTTP $code: ${text.take(140)}")
-            return text
-        } catch (throwable: Throwable) {
-            Logger.e("$method $shortUrl failed after ${SystemClock.elapsedRealtime() - startedAt}ms", throwable)
-            throw throwable
-        } finally {
-            connection.disconnect()
         }
     }
 
